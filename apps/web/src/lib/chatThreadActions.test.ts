@@ -1,5 +1,5 @@
-import { scopeProjectRef } from "@t3tools/client-runtime";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   resolveThreadActionProjectRef,
@@ -11,6 +11,7 @@ import {
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
 const FALLBACK_PROJECT_ID = ProjectId.make("project-2");
+const THREAD_ID = ThreadId.make("thread-1");
 
 function createContext(overrides: Partial<ChatThreadActionContext> = {}): ChatThreadActionContext {
   return {
@@ -18,7 +19,7 @@ function createContext(overrides: Partial<ChatThreadActionContext> = {}): ChatTh
     activeThread: undefined,
     defaultProjectRef: scopeProjectRef(ENVIRONMENT_ID, FALLBACK_PROJECT_ID),
     defaultThreadEnvMode: "local",
-    handleNewThread: async () => {},
+    handleNewThread: async (projectRef) => scopeThreadRef(projectRef.environmentId, THREAD_ID),
     ...overrides,
   };
 }
@@ -51,9 +52,11 @@ describe("chatThreadActions", () => {
   });
 
   it("starts a contextual new thread from the active draft thread", async () => {
-    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async () => {});
+    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async (projectRef) =>
+      scopeThreadRef(projectRef.environmentId, THREAD_ID),
+    );
 
-    const didStart = await startNewThreadFromContext(
+    const threadRef = await startNewThreadFromContext(
       createContext({
         activeDraftThread: {
           environmentId: ENVIRONMENT_ID,
@@ -66,7 +69,7 @@ describe("chatThreadActions", () => {
       }),
     );
 
-    expect(didStart).toBe(true);
+    expect(threadRef).toEqual(scopeThreadRef(ENVIRONMENT_ID, THREAD_ID));
     expect(handleNewThread).toHaveBeenCalledWith(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), {
       branch: "feature/refactor",
       worktreePath: "/tmp/worktree",
@@ -75,9 +78,11 @@ describe("chatThreadActions", () => {
   });
 
   it("starts a local thread with the configured default env mode", async () => {
-    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async () => {});
+    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async (projectRef) =>
+      scopeThreadRef(projectRef.environmentId, THREAD_ID),
+    );
 
-    const didStart = await startNewLocalThreadFromContext(
+    const threadRef = await startNewLocalThreadFromContext(
       createContext({
         defaultProjectRef: scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
         defaultThreadEnvMode: "worktree",
@@ -85,23 +90,25 @@ describe("chatThreadActions", () => {
       }),
     );
 
-    expect(didStart).toBe(true);
+    expect(threadRef).toEqual(scopeThreadRef(ENVIRONMENT_ID, THREAD_ID));
     expect(handleNewThread).toHaveBeenCalledWith(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), {
       envMode: "worktree",
     });
   });
 
   it("does not start a thread when there is no project context", async () => {
-    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async () => {});
+    const handleNewThread = vi.fn<ChatThreadActionContext["handleNewThread"]>(async (projectRef) =>
+      scopeThreadRef(projectRef.environmentId, THREAD_ID),
+    );
 
-    const didStart = await startNewThreadFromContext(
+    const threadRef = await startNewThreadFromContext(
       createContext({
         defaultProjectRef: null,
         handleNewThread,
       }),
     );
 
-    expect(didStart).toBe(false);
+    expect(threadRef).toBeNull();
     expect(handleNewThread).not.toHaveBeenCalled();
   });
 });

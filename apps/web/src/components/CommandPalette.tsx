@@ -3,10 +3,13 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
 import {
   DEFAULT_MODEL,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
   type EnvironmentId,
   type FilesystemBrowseResult,
   type ProjectId,
   ProviderInstanceId,
+  type ScopedThreadRef,
   type SourceControlDiscoveryResult,
   type SourceControlProviderKind,
   type SourceControlRepositoryInfo,
@@ -25,6 +28,7 @@ import {
   MessageSquareIcon,
   SettingsIcon,
   SquarePenIcon,
+  TerminalIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -73,8 +77,16 @@ import {
 } from "../lib/projectPaths";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { getLatestThreadForProject } from "../lib/threadSort";
-import { cn, isMacPlatform, isWindowsPlatform, newCommandId, newProjectId } from "../lib/utils";
 import {
+  cn,
+  isMacPlatform,
+  isWindowsPlatform,
+  newCommandId,
+  newProjectId,
+  newThreadId,
+} from "../lib/utils";
+import {
+  selectThreadExistsByRef,
   selectProjectsAcrossEnvironments,
   selectSidebarThreadsAcrossEnvironments,
   useStore,
@@ -104,6 +116,7 @@ import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadRowLeadingStatus, ThreadRowTrailingStatus } from "./ThreadStatusIndicators";
 import { useServerKeybindings } from "../rpc/serverState";
 import { resolveShortcutCommand } from "../keybindings";
+import type { Project } from "../types";
 import {
   Command,
   CommandDialog,
@@ -121,6 +134,7 @@ import type { ChatComposerHandle } from "./chat/ChatComposer";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const BROWSE_STALE_TIME_MS = 30_000;
+const TERMINAL_THREAD_TITLE = "Terminal";
 
 function getLocalFileManagerName(platform: string): string {
   if (isMacPlatform(platform)) {
@@ -326,6 +340,44 @@ function errorMessage(error: unknown): string {
   return "An error occurred.";
 }
 
+function renderProjectFaviconIcon(project: Project): ReactNode {
+  return (
+    <ProjectFavicon
+      environmentId={project.environmentId}
+      cwd={project.cwd}
+      className={ITEM_ICON_CLASS}
+    />
+  );
+}
+
+async function waitForThreadExists(threadRef: ScopedThreadRef, timeoutMs = 1_000): Promise<void> {
+  if (selectThreadExistsByRef(useStore.getState(), threadRef)) {
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timeoutId !== null) {
+        globalThis.clearTimeout(timeoutId);
+      }
+      unsubscribe();
+      resolve();
+    };
+    const unsubscribe = useStore.subscribe((state) => {
+      if (selectThreadExistsByRef(state, threadRef)) {
+        finish();
+      }
+    });
+    timeoutId = globalThis.setTimeout(finish, timeoutMs);
+  });
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   const open = useCommandPaletteStore((store) => store.open);
   const setOpen = useCommandPaletteStore((store) => store.setOpen);
@@ -404,6 +456,7 @@ function OpenCommandPaletteDialog() {
   const settings = useSettings();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const setTerminalOpenForThread = useTerminalUiStateStore((state) => state.setTerminalOpen);
   const projects = useStore(useShallow(selectProjectsAcrossEnvironments));
   const threads = useStore(useShallow(selectSidebarThreadsAcrossEnvironments));
   const keybindings = useServerKeybindings();
@@ -630,13 +683,7 @@ function OpenCommandPaletteDialog() {
       buildProjectActionItems({
         projects,
         valuePrefix: "project",
-        icon: (project) => (
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            cwd={project.cwd}
-            className={ITEM_ICON_CLASS}
-          />
-        ),
+        icon: renderProjectFaviconIcon,
         runProject: openProjectFromSearch,
       }),
     [openProjectFromSearch, projects],
@@ -648,13 +695,7 @@ function OpenCommandPaletteDialog() {
         projects,
         valuePrefix: "new-thread-in",
         shortcutCommand: "chat.new",
-        icon: (project) => (
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            cwd={project.cwd}
-            className={ITEM_ICON_CLASS}
-          />
-        ),
+        icon: renderProjectFaviconIcon,
         runProject: async (project) => {
           await startNewThreadInProjectFromContext(
             {
@@ -676,6 +717,86 @@ function OpenCommandPaletteDialog() {
       projects,
       settings.defaultThreadEnvMode,
     ],
+  );
+
+  const createTerminalThreadInProject = useCallback(
+    async (project: Project) => {
+      const api = readEnvironmentApi(project.environmentId);
+      if (!api) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Unable to start terminal thread",
+            description: "No environment is available for this project.",
+          }),
+        );
+        return;
+      }
+
+      const activeContext =
+        activeThread?.environmentId === project.environmentId &&
+        activeThread.projectId === project.id
+          ? {
+              branch: activeThread.branch,
+              worktreePath: activeThread.worktreePath,
+            }
+          : activeDraftThread?.environmentId === project.environmentId &&
+              activeDraftThread.projectId === project.id
+            ? {
+                branch: activeDraftThread.branch,
+                worktreePath: activeDraftThread.worktreePath,
+              }
+            : null;
+      const threadId = newThreadId();
+      const threadRef = scopeThreadRef(project.environmentId, threadId);
+      const createdAt = new Date().toISOString();
+
+      try {
+        await api.orchestration.dispatchCommand({
+          type: "thread.create",
+          commandId: newCommandId(),
+          threadId,
+          projectId: project.id,
+          title: TERMINAL_THREAD_TITLE,
+          modelSelection: project.defaultModelSelection ?? {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: DEFAULT_MODEL,
+          },
+          runtimeMode: DEFAULT_RUNTIME_MODE,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          branch: activeContext?.branch ?? null,
+          worktreePath: activeContext?.worktreePath ?? null,
+          createdAt,
+        });
+        setTerminalOpenForThread(threadRef, true);
+        await waitForThreadExists(threadRef);
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+          search: { terminal: "1" },
+        });
+      } catch (error) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Unable to start terminal thread",
+            description: errorMessage(error),
+          }),
+        );
+      }
+    },
+    [activeDraftThread, activeThread, navigate, setTerminalOpenForThread],
+  );
+
+  const terminalProjectThreadItems = useMemo(
+    () =>
+      buildProjectActionItems({
+        projects,
+        valuePrefix: "new-terminal-thread-in",
+        icon: renderProjectFaviconIcon,
+        runProject: createTerminalThreadInProject,
+      }),
+    [createTerminalThreadInProject, projects],
   );
 
   const allThreadItems = useMemo(
@@ -995,6 +1116,31 @@ function OpenCommandPaletteDialog() {
           });
         },
       });
+
+      actionItems.push({
+        kind: "action",
+        value: "action:new-terminal-thread",
+        searchTerms: ["new terminal thread", "terminal", "shell", "tui", "agent", "create"],
+        title: (
+          <>
+            New terminal thread in <span className="font-semibold">{activeProjectTitle}</span>
+          </>
+        ),
+        icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const activeProject =
+            currentProjectId && currentProjectEnvironmentId
+              ? projects.find(
+                  (project) =>
+                    project.id === currentProjectId &&
+                    project.environmentId === currentProjectEnvironmentId,
+                )
+              : null;
+          if (activeProject) {
+            await createTerminalThreadInProject(activeProject);
+          }
+        },
+      });
     }
 
     actionItems.push({
@@ -1005,6 +1151,16 @@ function OpenCommandPaletteDialog() {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: "projects", label: "Projects", items: projectThreadItems }],
+    });
+
+    actionItems.push({
+      kind: "submenu",
+      value: "action:new-terminal-thread-in",
+      searchTerms: ["new terminal thread", "terminal", "shell", "tui", "project", "pick"],
+      title: "New terminal thread in...",
+      icon: <TerminalIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <TerminalIcon className={ADDON_ICON_CLASS} />,
+      groups: [{ value: "projects", label: "Projects", items: terminalProjectThreadItems }],
     });
   }
 

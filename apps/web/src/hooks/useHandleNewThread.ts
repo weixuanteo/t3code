@@ -1,5 +1,9 @@
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime";
-import { DEFAULT_RUNTIME_MODE, type ScopedProjectRef } from "@t3tools/contracts";
+import { scopedProjectKey, scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime";
+import {
+  DEFAULT_RUNTIME_MODE,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useParams, useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -38,7 +42,7 @@ function useNewThreadState() {
         worktreePath?: string | null;
         envMode?: DraftThreadEnvMode;
       },
-    ): Promise<void> => {
+    ): Promise<ScopedThreadRef> => {
       const {
         getDraftSessionByLogicalProjectKey,
         getDraftSession,
@@ -77,16 +81,18 @@ function useNewThreadState() {
           setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, storedDraftThread.draftId, {
             threadId: storedDraftThread.threadId,
           });
+          const threadRef = scopeThreadRef(projectRef.environmentId, storedDraftThread.threadId);
           if (
             currentRouteTarget?.kind === "draft" &&
             currentRouteTarget.draftId === storedDraftThread.draftId
           ) {
-            return;
+            return threadRef;
           }
           await router.navigate({
             to: "/draft/$draftId",
             params: { draftId: storedDraftThread.draftId },
           });
+          return threadRef;
         })();
       }
 
@@ -112,7 +118,9 @@ function useNewThreadState() {
           ...(hasWorktreePathOption ? { worktreePath: options?.worktreePath ?? null } : {}),
           ...(hasEnvModeOption ? { envMode: options?.envMode } : {}),
         });
-        return Promise.resolve();
+        return Promise.resolve(
+          scopeThreadRef(projectRef.environmentId, latestActiveDraftThread.threadId),
+        );
       }
 
       const draftId = newDraftId();
@@ -133,6 +141,7 @@ function useNewThreadState() {
           to: "/draft/$draftId",
           params: { draftId },
         });
+        return scopeThreadRef(projectRef.environmentId, threadId);
       })();
     },
     [getCurrentRouteTarget, projectGroupingSettings, router, projects],

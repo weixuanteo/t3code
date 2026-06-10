@@ -168,6 +168,7 @@ function ChatThreadRouteView() {
   const serverThreadStarted = threadHasStarted(serverThread);
   const environmentHasAnyThreads = environmentHasServerThreads || environmentHasDraftThreads;
   const diffOpen = search.diff === "1";
+  const terminalMode = search.terminal === "1";
   const shouldUseDiffSheet = useMediaQuery(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const currentThreadKey = threadRef ? `${threadRef.environmentId}:${threadRef.threadId}` : null;
   const [diffPanelMountState, setDiffPanelMountState] = useState(() => ({
@@ -196,7 +197,7 @@ function ChatThreadRouteView() {
     void navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
-      search: { diff: undefined },
+      search: (previous) => ({ ...previous, diff: undefined }),
     });
   }, [navigate, threadRef]);
   const openDiff = useCallback(() => {
@@ -235,9 +236,9 @@ function ChatThreadRouteView() {
     return null;
   }
 
-  const shouldRenderDiffContent = diffOpen || hasOpenedDiff;
+  const shouldRenderDiffContent = !terminalMode && (diffOpen || hasOpenedDiff);
 
-  if (!shouldUseDiffSheet) {
+  if (!shouldUseDiffSheet && !terminalMode) {
     return (
       <>
         <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground md:h-dvh">
@@ -246,6 +247,7 @@ function ChatThreadRouteView() {
             threadId={threadRef.threadId}
             onDiffPanelOpen={markDiffOpened}
             reserveTitleBarControlInset={!diffOpen}
+            terminalMode={terminalMode}
             routeKind="server"
           />
         </SidebarInset>
@@ -266,6 +268,7 @@ function ChatThreadRouteView() {
           environmentId={threadRef.environmentId}
           threadId={threadRef.threadId}
           onDiffPanelOpen={markDiffOpened}
+          terminalMode={terminalMode}
           routeKind="server"
         />
       </SidebarInset>
@@ -279,7 +282,7 @@ function ChatThreadRouteView() {
 export const Route = createFileRoute("/_chat/$environmentId/$threadId")({
   validateSearch: (search) => parseDiffRouteSearch(search),
   search: {
-    middlewares: [retainSearchParams<DiffRouteSearch>(["diff"])],
+    middlewares: [retainSearchParams<DiffRouteSearch>(["diff", "terminal"])],
   },
   component: ChatThreadRouteView,
 });

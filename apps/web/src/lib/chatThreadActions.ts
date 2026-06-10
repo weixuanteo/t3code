@@ -1,5 +1,10 @@
 import { scopeProjectRef } from "@t3tools/client-runtime";
-import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 
 interface ThreadContextLike {
@@ -21,7 +26,7 @@ interface NewThreadHandler {
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
     },
-  ): Promise<void>;
+  ): Promise<ScopedThreadRef>;
 }
 
 type NewThreadOptions = NonNullable<Parameters<NewThreadHandler>[1]>;
@@ -69,30 +74,28 @@ function buildDefaultThreadOptions(context: ChatThreadActionContext): NewThreadO
 export async function startNewThreadInProjectFromContext(
   context: ChatThreadActionContext,
   projectRef: ScopedProjectRef,
-): Promise<void> {
-  await context.handleNewThread(projectRef, buildContextualThreadOptions(context));
+): Promise<ScopedThreadRef> {
+  return context.handleNewThread(projectRef, buildContextualThreadOptions(context));
 }
 
 export async function startNewThreadFromContext(
   context: ChatThreadActionContext,
-): Promise<boolean> {
+): Promise<ScopedThreadRef | null> {
   const projectRef = resolveThreadActionProjectRef(context);
   if (!projectRef) {
-    return false;
+    return null;
   }
 
-  await startNewThreadInProjectFromContext(context, projectRef);
-  return true;
+  return startNewThreadInProjectFromContext(context, projectRef);
 }
 
 export async function startNewLocalThreadFromContext(
   context: ChatThreadActionContext,
-): Promise<boolean> {
+): Promise<ScopedThreadRef | null> {
   const projectRef = resolveThreadActionProjectRef(context);
   if (!projectRef) {
-    return false;
+    return null;
   }
 
-  await context.handleNewThread(projectRef, buildDefaultThreadOptions(context));
-  return true;
+  return context.handleNewThread(projectRef, buildDefaultThreadOptions(context));
 }

@@ -4704,6 +4704,67 @@ describe("ChatView timeline estimator parity (full app)", () => {
     }
   });
 
+  it("starts a terminal thread from the command palette", async () => {
+    const mounted = await mountChatView({
+      viewport: DEFAULT_VIEWPORT,
+      snapshot: createSnapshotForTargetUser({
+        targetMessageId: "msg-user-command-palette-terminal-thread-test" as MessageId,
+        targetText: "command palette terminal thread test",
+      }),
+      resolveRpc: (body) => {
+        if (
+          body._tag === ORCHESTRATION_WS_METHODS.dispatchCommand &&
+          body.type === "thread.create"
+        ) {
+          const threadId = body.threadId as ThreadId;
+          fixture.snapshot = addThreadToSnapshot(fixture.snapshot, threadId);
+          fixture.snapshot = {
+            ...fixture.snapshot,
+            threads: fixture.snapshot.threads.map((thread) =>
+              thread.id === threadId ? { ...thread, title: "Terminal" } : thread,
+            ),
+          };
+          sendShellThreadUpsert(threadId);
+          return { sequence: fixture.snapshot.snapshotSequence };
+        }
+        return undefined;
+      },
+    });
+
+    try {
+      await waitForServerConfigToApply();
+      const palette = page.getByTestId("command-palette");
+      await openCommandPaletteFromTrigger();
+
+      await expect
+        .element(palette.getByText("New terminal thread in Project", { exact: true }))
+        .toBeInTheDocument();
+      await palette.getByText("New terminal thread in Project", { exact: true }).click();
+
+      const pathname = await waitForURL(
+        mounted.router,
+        (path) =>
+          path.startsWith(`/${LOCAL_ENVIRONMENT_ID}/`) && path !== serverThreadPath(THREAD_ID),
+        "Route should have changed to a new server terminal thread.",
+      );
+      expect(mounted.router.state.location.search).toMatchObject({ terminal: "1" });
+      const threadId = pathname.split("/").at(-1) as ThreadId;
+      const thread = fixture.snapshot.threads.find((entry) => entry.id === threadId);
+      expect(thread?.title).toBe("Terminal");
+
+      const terminalThreadKey = scopedThreadKey(scopeThreadRef(LOCAL_ENVIRONMENT_ID, threadId));
+      await vi.waitFor(() => {
+        const terminalUiState =
+          useTerminalUiStateStore.getState().terminalUiStateByThreadKey[terminalThreadKey];
+        expect(terminalUiState?.terminalOpen).toBe(true);
+        expect(terminalUiState?.terminalIds).toContain(DEFAULT_TERMINAL_ID);
+      });
+      expect(document.querySelector("[data-chat-composer-form='true']")).toBeNull();
+    } finally {
+      await mounted.cleanup();
+    }
+  });
+
   it("filters command palette results as the user types", async () => {
     const mounted = await mountChatView({
       viewport: DEFAULT_VIEWPORT,
