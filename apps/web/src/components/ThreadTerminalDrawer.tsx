@@ -266,6 +266,8 @@ interface TerminalViewportProps {
   resizeEpoch: number;
   drawerHeight: number;
   keybindings: ResolvedKeybindingsConfig;
+  /** Hide the "Add to chat" selection action (e.g. terminal-only threads with no composer). */
+  selectionActionEnabled?: boolean;
 }
 
 interface TerminalLaunchLocation {
@@ -289,6 +291,7 @@ export function TerminalViewport({
   resizeEpoch,
   drawerHeight,
   keybindings,
+  selectionActionEnabled = true,
 }: TerminalViewportProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -309,6 +312,7 @@ export function TerminalViewport({
     onAddTerminalContext(selection);
   });
   const readTerminalLabel = useEffectEvent(() => terminalLabel);
+  const readSelectionActionEnabled = useEffectEvent(() => selectionActionEnabled);
 
   useEffect(() => {
     keybindingsRef.current = keybindings;
@@ -389,7 +393,7 @@ export function TerminalViewport({
     };
 
     const showSelectionAction = async () => {
-      if (!localApi) {
+      if (!localApi || !readSelectionActionEnabled()) {
         clearSelectionAction();
         return;
       }
@@ -781,6 +785,13 @@ interface ThreadTerminalDrawerProps {
   worktreePath?: string | null;
   runtimeEnv?: Record<string, string>;
   visible?: boolean;
+  /**
+   * "drawer" (default) renders the resizable bottom drawer; "full" fills the
+   * parent and drops the resize handle (terminal-only thread view).
+   */
+  variant?: "drawer" | "full";
+  /** Hide the "Add to chat" selection action (e.g. terminal-only threads with no composer). */
+  selectionActionEnabled?: boolean;
   height: number;
   terminalIds: string[];
   activeTerminalId: string;
@@ -839,6 +850,8 @@ export default function ThreadTerminalDrawer({
   worktreePath,
   runtimeEnv,
   visible = true,
+  variant = "drawer",
+  selectionActionEnabled = true,
   height,
   terminalIds,
   activeTerminalId,
@@ -858,6 +871,8 @@ export default function ThreadTerminalDrawer({
   terminalLabelsById,
   terminalLaunchLocationsById,
 }: ThreadTerminalDrawerProps) {
+  const isFullView = variant === "full";
+  const rootRef = useRef<HTMLElement | null>(null);
   const [drawerHeight, setDrawerHeight] = useState(() => clampDrawerHeight(height));
   const [resizeEpoch, setResizeEpoch] = useState(0);
   const drawerHeightRef = useRef(drawerHeight);
@@ -1114,6 +1129,25 @@ export default function ThreadTerminalDrawer({
     setResizeEpoch((value) => value + 1);
   }, [visible]);
 
+  // Full view has no fixed pixel height, so refit terminals whenever the
+  // container resizes (sidebar drag, window resize, etc.).
+  useEffect(() => {
+    if (!isFullView) {
+      return;
+    }
+    const node = rootRef.current;
+    if (!node || typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      setResizeEpoch((value) => value + 1);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [isFullView]);
+
   useEffect(() => {
     return () => {
       syncHeight(drawerHeightRef.current);
@@ -1123,16 +1157,21 @@ export default function ThreadTerminalDrawer({
   if (normalizedTerminalIds.length === 0) {
     return (
       <aside
-        className="thread-terminal-drawer relative flex min-w-0 shrink-0 flex-col overflow-hidden border-t border-border/80 bg-background"
-        style={{ height: `${drawerHeight}px` }}
+        ref={rootRef}
+        className={`thread-terminal-drawer relative flex min-w-0 flex-col overflow-hidden bg-background ${
+          isFullView ? "h-full flex-1" : "shrink-0 border-t border-border/80"
+        }`}
+        style={isFullView ? undefined : { height: `${drawerHeight}px` }}
       >
-        <div
-          className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize"
-          onPointerDown={handleResizePointerDown}
-          onPointerMove={handleResizePointerMove}
-          onPointerUp={handleResizePointerEnd}
-          onPointerCancel={handleResizePointerEnd}
-        />
+        {!isFullView && (
+          <div
+            className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize"
+            onPointerDown={handleResizePointerDown}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerEnd}
+            onPointerCancel={handleResizePointerEnd}
+          />
+        )}
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground">
           <p>No terminal sessions for this thread yet.</p>
           <button
@@ -1151,16 +1190,21 @@ export default function ThreadTerminalDrawer({
 
   return (
     <aside
-      className="thread-terminal-drawer relative flex min-w-0 shrink-0 flex-col overflow-hidden border-t border-border/80 bg-background"
-      style={{ height: `${drawerHeight}px` }}
+      ref={rootRef}
+      className={`thread-terminal-drawer relative flex min-w-0 flex-col overflow-hidden bg-background ${
+        isFullView ? "h-full flex-1" : "shrink-0 border-t border-border/80"
+      }`}
+      style={isFullView ? undefined : { height: `${drawerHeight}px` }}
     >
-      <div
-        className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize"
-        onPointerDown={handleResizePointerDown}
-        onPointerMove={handleResizePointerMove}
-        onPointerUp={handleResizePointerEnd}
-        onPointerCancel={handleResizePointerEnd}
-      />
+      {!isFullView && (
+        <div
+          className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize"
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerEnd}
+          onPointerCancel={handleResizePointerEnd}
+        />
+      )}
 
       {!hasTerminalSidebar && (
         <div className="pointer-events-none absolute right-2 top-2 z-20">
@@ -1242,6 +1286,7 @@ export default function ThreadTerminalDrawer({
                           resizeEpoch={resizeEpoch}
                           drawerHeight={drawerHeight}
                           keybindings={keybindings}
+                          selectionActionEnabled={selectionActionEnabled}
                         />
                       </div>
                     </div>
@@ -1270,6 +1315,7 @@ export default function ThreadTerminalDrawer({
                   resizeEpoch={resizeEpoch}
                   drawerHeight={drawerHeight}
                   keybindings={keybindings}
+                  selectionActionEnabled={selectionActionEnabled}
                 />
               </div>
             )}

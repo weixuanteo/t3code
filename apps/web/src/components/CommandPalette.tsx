@@ -7,6 +7,7 @@ import {
   type FilesystemBrowseResult,
   type ProjectId,
   ProviderInstanceId,
+  type ScopedProjectRef,
   type SourceControlDiscoveryResult,
   type SourceControlProviderKind,
   type SourceControlRepositoryInfo,
@@ -25,6 +26,7 @@ import {
   MessageSquareIcon,
   SettingsIcon,
   SquarePenIcon,
+  TerminalSquareIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -53,9 +55,11 @@ import {
   refreshSourceControlDiscovery,
 } from "../lib/sourceControlDiscoveryState";
 import {
+  resolveThreadActionProjectRef,
   startNewThreadInProjectFromContext,
   startNewThreadFromContext,
 } from "../lib/chatThreadActions";
+import { createTerminalThread } from "../terminalThreadsStore";
 import {
   appendBrowsePathSegment,
   canNavigateUp,
@@ -678,6 +682,39 @@ function OpenCommandPaletteDialog() {
     ],
   );
 
+  const openNewTerminalThread = useMemo(
+    () => async (projectRef: ScopedProjectRef) => {
+      const terminalThread = createTerminalThread(projectRef);
+      await navigate({
+        to: "/terminal/$environmentId/$terminalThreadId",
+        params: {
+          environmentId: terminalThread.environmentId,
+          terminalThreadId: terminalThread.id,
+        },
+      });
+    },
+    [navigate],
+  );
+
+  const projectTerminalThreadItems = useMemo(
+    () =>
+      buildProjectActionItems({
+        projects,
+        valuePrefix: "new-terminal-thread-in",
+        icon: (project) => (
+          <ProjectFavicon
+            environmentId={project.environmentId}
+            cwd={project.cwd}
+            className={ITEM_ICON_CLASS}
+          />
+        ),
+        runProject: async (project) => {
+          await openNewTerminalThread(scopeProjectRef(project.environmentId, project.id));
+        },
+      }),
+    [openNewTerminalThread, projects],
+  );
+
   const allThreadItems = useMemo(
     () =>
       buildThreadActionItems({
@@ -1005,6 +1042,43 @@ function OpenCommandPaletteDialog() {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: "projects", label: "Projects", items: projectThreadItems }],
+    });
+
+    if (activeProjectTitle) {
+      actionItems.push({
+        kind: "action",
+        value: "action:new-terminal-thread",
+        searchTerms: ["new terminal thread", "terminal", "shell", "tui", "create"],
+        title: (
+          <>
+            New terminal thread in <span className="font-semibold">{activeProjectTitle}</span>
+          </>
+        ),
+        icon: <TerminalSquareIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          const projectRef = resolveThreadActionProjectRef({
+            activeDraftThread,
+            activeThread,
+            defaultProjectRef,
+            defaultThreadEnvMode: settings.defaultThreadEnvMode,
+            handleNewThread,
+          });
+          if (!projectRef) {
+            return;
+          }
+          await openNewTerminalThread(projectRef);
+        },
+      });
+    }
+
+    actionItems.push({
+      kind: "submenu",
+      value: "action:new-terminal-thread-in",
+      searchTerms: ["new terminal thread", "terminal", "shell", "tui", "project", "pick"],
+      title: "New terminal thread in...",
+      icon: <TerminalSquareIcon className={ITEM_ICON_CLASS} />,
+      addonIcon: <TerminalSquareIcon className={ADDON_ICON_CLASS} />,
+      groups: [{ value: "projects", label: "Projects", items: projectTerminalThreadItems }],
     });
   }
 

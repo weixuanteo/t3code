@@ -90,6 +90,7 @@ import {
 const decodeIssuedBearerScopes = Schema.decodeUnknownSync(Schema.Array(AuthEnvironmentScope));
 import { getClientSettings } from "~/hooks/useSettings";
 import { subscribeTerminalMetadata, terminalSessionManager } from "../../terminalSessionState";
+import { useTerminalThreadsStore } from "../../terminalThreadsStore";
 import { resetWsReconnectBackoff } from "~/rpc/wsConnectionState";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 
@@ -980,6 +981,27 @@ function reconcileSnapshotDerivedState() {
     })),
     draftThreadKeys: useComposerDraftStore.getState().listDraftThreadKeys(),
   });
+
+  // Terminal threads exist only client-side; keep their drawer state alive and
+  // drop the ones whose project disappeared from a bootstrapped environment.
+  const terminalThreadsByKey = useTerminalThreadsStore.getState().terminalThreadsByKey;
+  const staleTerminalThreadKeys: string[] = [];
+  const environmentStateById = useStore.getState().environmentStateById;
+  for (const [terminalThreadKey, terminalThread] of Object.entries(terminalThreadsByKey)) {
+    const environmentState = environmentStateById[terminalThread.environmentId];
+    if (
+      environmentState?.bootstrapComplete &&
+      environmentState.projectById[terminalThread.projectId] === undefined
+    ) {
+      staleTerminalThreadKeys.push(terminalThreadKey);
+      continue;
+    }
+    activeThreadKeys.add(terminalThreadKey);
+  }
+  if (staleTerminalThreadKeys.length > 0) {
+    useTerminalThreadsStore.getState().removeTerminalThreadsByKeys(staleTerminalThreadKeys);
+  }
+
   useTerminalUiStateStore.getState().removeOrphanedTerminalUiStates(activeThreadKeys);
 }
 
